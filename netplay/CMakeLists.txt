@@ -30,3 +30,10 @@ if(TARGET etm-input-test AND ETM_TEST_USB)
     set_source_files_properties("${XBOXRECOMP_DIR}/src/usb/usb_gamepad.c"
         PROPERTIES COMPILE_OPTIONS "-include;platform/win32_compat.h")
 endif()
+
+option(ETM_BUILD_PROBE "Build a shared session library for Linux integration tests" OFF)
+if(ETM_BUILD_PROBE)
+    add_library(etm-probe SHARED etm_session.c)
+    target_link_libraries(etm-probe PRIVATE psnr::lockstep_sources)
+    target_compile_features(etm-probe PRIVATE c_std_11)
+endif()

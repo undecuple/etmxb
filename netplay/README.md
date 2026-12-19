@@ -84,3 +84,17 @@ previous limiter call. Use disposable saves. Compare both pads in Versus
 and a rematch. Record intervals with zero or multiple steps and missing or
 repeated reads. The probe does not log input values or start a network session.
 A limiter sample alone cannot identify the instruction that consumes input.
+
+### Linux integration probe
+
+Configure with `-DETM_BUILD_PROBE=ON` to build `libetm-probe.so` alongside
+the static adapter. Load the library from a trusted test harness using the
+ABI in `etm_session.h`. Keep the network owner on one thread. The shared
+library omits the test executable's packet loss wrapper.
+
+Successful main CI runs retain `linux-x64-loopback` for one day. Download
+only from a verified main revision. In a fresh directory run
+`sha256sum -c SHA256SUMS`, then `chmod +x open-net` and `./open-net dev`.
+Use the printed loopback server setting for both peers. Keep invites private.
+The archives include the adapter build recipe and pinned Open-Net sources
+with their licenses. This developer kit contains no game or save files.
