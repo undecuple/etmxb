@@ -34,10 +34,32 @@ jobs:
           cache: false
       - name: Build disposable server and standalone client
         run: |
-          go -C external/open-net build -o "$RUNNER_TEMP/open-net" ./server
+          CGO_ENABLED=0 go -C external/open-net build -trimpath -o "$RUNNER_TEMP/open-net" ./server
           git -C external/xboxrecomp apply --include=src/usb/usb_gamepad.c "$PWD/patches/xboxrecomp-etm.patch"
           cmake -S netplay -B build-net -DOPEN_NET_DIR="$PWD/external/open-net" \
-            -DETM_TEST_USB=ON -DXBOXRECOMP_DIR="$PWD/external/xboxrecomp"
+            -DETM_BUILD_PROBE=ON -DETM_TEST_USB=ON -DXBOXRECOMP_DIR="$PWD/external/xboxrecomp"
           cmake --build build-net --parallel 2
       - name: Exercise USB input and network paths without game assets
         run: python3 tests/open_net_loopback.py "$RUNNER_TEMP/open-net" build-net/etm-input-test
+      - name: Check the Linux probe ABI and collect test inputs
+        run: |
+          python3 - <<'PY'
+          import ctypes
+          lib = ctypes.CDLL("./build-net/libetm-probe.so")
+          for name in ("start", "connect", "invite", "inputs", "write_gamepad",
+                       "finish", "route", "comparisons", "error", "close"):
+              getattr(lib, "etm_" + name)
+          PY
+          mkdir kit
+          cp "$(go env GOROOT)/LICENSE" kit/THIRD-PARTY-GO.txt
+          cp "$RUNNER_TEMP/open-net" build-net/libetm-probe.so netplay/etm_session.h kit/
+          git -C external/open-net archive --format=tar.gz HEAD > kit/open-net-source.tar.gz
+          git archive --format=tar.gz HEAD netplay .github/workflows/open-net.yml tests/open_net_loopback.py patches/xboxrecomp-etm.patch > kit/probe-source.tar.gz
+          (cd kit && sha256sum open-net libetm-probe.so etm_session.h THIRD-PARTY-GO.txt *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'push'
+        with:
+          name: linux-x64-loopback
+          path: kit/
+          if-no-files-found: error
+          retention-days: 1
