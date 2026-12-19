@@ -15,6 +15,7 @@ copy of the game (USA, Rev 1) and generate the code from it yourself.
 
 | Path | What it is |
 |---|---|
+| [`netplay/`](netplay/README.md) | Standalone Open-Net controller exchange test. Online play is still experimental and unavailable in the game. |
 | `src/main.c` | Entry point: loads the XBE, sets the runtime options this game needs |
 | `src/main_posix.c`, `src/launcher_support_posix.c`, `build-linux.sh` | The same for Linux: entry point, `--game`/`--data`/`--prepare`, and the build script |
 | `src/etm_overrides.c` | Hand-written replacements for a few recompiled functions (D3D fence wait, disc check, Recomp menu row, intro videos, language, frame-rate cap) |
