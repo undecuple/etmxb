@@ -142,3 +142,10 @@ endif()
 #     ENABLE_ICALL_TRACE=1
 #     VERBOSE_KERNEL_LOG=1
 # )
+
+option(ETM_USB_PROBE "Count controller polls between frame limiter calls on Linux" OFF)
+if(ETM_USB_PROBE)
+    include(netplay/usb.cmake)
+    etm_attach_usb(${PROJECT_NAME})
+    target_compile_definitions(${PROJECT_NAME} PRIVATE ETM_USB_PROBE)
+endif()

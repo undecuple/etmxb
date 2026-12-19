@@ -18,3 +18,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         target_link_options(etm-input-test PRIVATE "-Wl,--wrap=sendto")
     endif()
 endif()
+
+if(TARGET etm-input-test AND ETM_TEST_USB)
+    include(usb.cmake)
+    etm_attach_usb(etm-input-test)
+    target_compile_definitions(etm-input-test PRIVATE ETM_TEST_USB)
+    target_include_directories(etm-input-test PRIVATE "${XBOXRECOMP_DIR}/src")
+    target_sources(etm-input-test PRIVATE usb_test.c
+        "${XBOXRECOMP_DIR}/src/usb/usb_gamepad.c"
+        "${XBOXRECOMP_DIR}/src/usb/pad_movie.c")
+    set_source_files_properties("${XBOXRECOMP_DIR}/src/usb/usb_gamepad.c"
+        PROPERTIES COMPILE_OPTIONS "-include;platform/win32_compat.h")
+endif()
