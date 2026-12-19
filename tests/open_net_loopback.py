@@ -92,6 +92,7 @@ if __name__ == "__main__":
     cases.append(("only", "relay", "normal"))
     if sys.platform.startswith("linux"):
         cases.append(("fallback", "relay", "normal"))
+        cases.append(("fallback", "relay", "ordered-stall"))
     cases.extend([("direct", "direct", "ordered-stall"), ("only", "relay", "ordered")])
     for policy, route, scenario in cases:
         signal.alarm(60)
