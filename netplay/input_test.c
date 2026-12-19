@@ -167,7 +167,14 @@ static int ordered_exchange(etm_session *s, int guest, int route, int stall)
 static int exchange(etm_session *s, int guest, int route, const char *scenario)
 {
     int announced = 0, result;
+#ifdef ETM_TEST_DROP_DIRECT
+    int attempted = 0;
+#endif
     while ((result = etm_connect(s)) == ETM_PENDING) {
+#ifdef ETM_TEST_DROP_DIRECT
+        /* A final hello can also be sent when the pair becomes ready. */
+        if (dropped) attempted = 1;
+#endif
         if (!guest && !announced && strlen(etm_invite(s)) == 8) {
             printf("INVITE %s\n", etm_invite(s));
             fflush(stdout);
@@ -178,6 +185,9 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
         return result == ETM_FAILED && etm_error(s) == ETM_INCOMPATIBLE
             ? barrier("REJECT mismatch") : 1;
     if (result != ETM_READY || etm_route(s) != route) return 1;
+#ifdef ETM_TEST_DROP_DIRECT
+    if (server_port && !attempted) return 1;
+#endif
     uint64_t hash = UINT64_C(14695981039346656037);
     if (!strcmp(scenario, "ordered") || !strcmp(scenario, "ordered-stall"))
         return ordered_exchange(s, guest, route, !strcmp(scenario, "ordered-stall"));
@@ -233,9 +243,6 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
         nanosleep(&(struct timespec){0, 16000000}, NULL);
 #endif
     }
-#ifdef ETM_TEST_DROP_DIRECT
-    if (server_port && !dropped) return 1;
-#endif
     if (strcmp(scenario, "normal") && strcmp(scenario, "stall")) return 1;
     if (!guest && !strcmp(scenario, "stall") && !stalled) return 1;
     if (etm_comparisons(s) < 4) return 1;

@@ -16,10 +16,11 @@ python3 tests/open_net_loopback.py build-net/server build-net/etm-input-test
 ```
 
 Both clients must verify 180 steps on direct and forced-relay connections.
-On Linux a separate fallback run drops outgoing peer datagrams in the test
-executable while preserving traffic to the server. Each client must attempt
-direct delivery and finish on relay. This simulates loss on loopback. It
-does not qualify internet play.
+On Linux both controller APIs run with outgoing peer datagrams dropped
+while server traffic stays available. Each client must attempt direct
+delivery while the connection is pending. The ordered case also pauses the
+guest and checks that the host waits and resumes. This simulates loss on
+loopback. It does not qualify internet play.
 
 The direct tests also require both peers to reject different delay settings,
 stop on a deliberately different hash at step 30, detect a departing guest
