@@ -67,6 +67,7 @@ static int check_conversion(etm_session *s, uint64_t update, const etm_report se
     uint8_t states[2][24], want[2][24];
     memset(states, 0x5a, sizeof states);
     memcpy(want, states, sizeof want);
+    if (etm_convert(s, update, 1, NULL, buf + 1, 22) != ETM_FAILED) return 0;
     unsigned first = (unsigned)(update & 1);
     for (int i = 0; i < 3; ++i) {
         unsigned seat = i < 2 ? first : 1 - first;
@@ -77,6 +78,90 @@ static int check_conversion(etm_session *s, uint64_t update, const etm_report se
         if (i < 2 && etm_finish(s, 0) != ETM_FAILED) return 0;
     }
     return 1;
+}
+
+static int ordered_exchange(etm_session *s, int guest, int route, int stall)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (int step = 0; step < STEPS; ++step) {
+        uint64_t n = step + 1;
+        etm_report local = sample(guest, step), scratch[2];
+#ifdef ETM_TEST_USB
+        if (!test_usb_sample(&local)) return 1;
+#endif
+        if (guest && stall && step == 12 && barrier("PAUSED")) return 1;
+        uint8_t pads[2][24], want[2][24];
+        memset(pads, 0xa5, sizeof pads);
+        memcpy(want, pads, sizeof want);
+        uint8_t *first = pads[0] + 1, *second = pads[1] + 1;
+        if (etm_convert(s, n, 1, NULL, second, 22) != ETM_FAILED ||
+            etm_convert(s, n, 0, NULL, first, 22) != ETM_FAILED ||
+            etm_convert(s, n + 1, 0, &local, first, 22) != ETM_FAILED ||
+            etm_convert(s, n, 0, &local, first, 21) != ETM_FAILED ||
+            memcmp(pads, want, sizeof pads)) return 1;
+        uint8_t initial[24];
+        memcpy(initial, want[0], sizeof initial);
+        /* Switch APIs for one complete update, then switch back. */
+        int legacy = step == 60;
+        int rc;
+        if (legacy) {
+            rc = etm_inputs(s, &local, scratch);
+            while (rc == ETM_PENDING) rc = etm_inputs(s, NULL, scratch);
+            if (rc != ETM_READY) return 1;
+            rc = etm_write_gamepad(s, n, 0, initial + 1, 22);
+        } else {
+            rc = etm_convert(s, n, 0, &local, initial + 1, 22);
+        }
+        int deferred = rc == ETM_PENDING;
+        if (!guest && stall && step == 12 + DELAY &&
+            (rc != ETM_PENDING || barrier("WAITING"))) return 1;
+        while (rc == ETM_PENDING) {
+            if (memcmp(initial, want[0], sizeof initial) ||
+                etm_convert(s, n, 0, &local, first, 22) != ETM_FAILED ||
+                etm_convert(s, n, 1, NULL, second, 22) != ETM_FAILED ||
+                etm_inputs(s, NULL, scratch) != ETM_FAILED ||
+                etm_finish(s, hash) != ETM_FAILED ||
+                memcmp(pads, want, sizeof pads)) return 1;
+            rc = etm_convert(s, n, 0, NULL, first, 22);
+        }
+        if (rc != ETM_READY) return 1;
+        if (deferred) {
+            if (memcmp(initial, want[0], sizeof initial)) return 1;
+        } else {
+            memcpy(pads[0], initial, sizeof initial);
+        }
+        for (int seat = 0; seat < 2; ++seat) {
+            etm_report expected = sample(seat, step - DELAY);
+            memcpy(want[seat] + 5, expected.bytes + 2, 18);
+            if (seat) {
+                rc = legacy ? etm_write_gamepad(s, n, 1, second, 22)
+                            : etm_convert(s, n, 1, NULL, second, 22);
+                if (rc != ETM_READY) return 1;
+            }
+            if (etm_convert(s, n, seat, NULL, pads[1-seat] + 1, 22) != ETM_FAILED ||
+                (!legacy && etm_write_gamepad(s, n, 1, first, 22) != ETM_FAILED) ||
+                memcmp(pads, want, sizeof pads)) return 1;
+            if (!seat && (etm_finish(s, hash) != ETM_FAILED ||
+                          etm_convert(s, n, 1, &local, second, 22) != ETM_FAILED)) return 1;
+            for (int i = 5; i < 23; ++i)
+                hash = (hash ^ pads[seat][i]) * UINT64_C(1099511628211);
+        }
+#ifdef ETM_TEST_USB
+        for (int i = 0; i < 2; ++i) {
+            scratch[i] = sample(i, -1);
+            memcpy(scratch[i].bytes + 2, pads[i] + 5, 18);
+        }
+        if (!test_usb_pair(scratch)) return 1;
+#endif
+        if (etm_finish(s, hash) != ETM_READY || etm_route(s) != route) return 1;
+#ifdef _WIN32
+        Sleep(16);
+#else
+        nanosleep(&(struct timespec){0, 16000000}, NULL);
+#endif
+    }
+    if (etm_comparisons(s) < 4) return 1;
+    return barrier(route == ETM_DIRECT ? "PASS direct 180" : "PASS relay 180");
 }
 
 static int exchange(etm_session *s, int guest, int route, const char *scenario)
@@ -94,6 +179,8 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
             ? barrier("REJECT mismatch") : 1;
     if (result != ETM_READY || etm_route(s) != route) return 1;
     uint64_t hash = UINT64_C(14695981039346656037);
+    if (!strcmp(scenario, "ordered") || !strcmp(scenario, "ordered-stall"))
+        return ordered_exchange(s, guest, route, !strcmp(scenario, "ordered-stall"));
     int stalled = 0;
     for (int step = 0; step < STEPS; ++step) {
         etm_report seats[2], local = sample(guest, step);
@@ -113,6 +200,8 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
             stalled = 1;
         }
         while (result == ETM_PENDING) {
+            if (etm_convert(s, step + 1, 0, NULL, state, sizeof state) != ETM_FAILED ||
+                etm_convert(s, step + 1, 0, &local, state, sizeof state) != ETM_FAILED) return 1;
             if (etm_write_gamepad(s, step + 1, 1, state, sizeof state) != ETM_FAILED) return 1;
             result = etm_inputs(s, NULL, seats);
         }

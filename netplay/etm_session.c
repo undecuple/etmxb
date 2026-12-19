@@ -13,7 +13,7 @@ struct etm_session {
     etm_report reports[2];
     uint64_t completed;
     unsigned written;
-    int delay, submitted, delivered, failed, peer_left;
+    int delay, ordered, submitted, delivered, failed, peer_left;
 };
 
 static int fail(etm_session *s)
@@ -103,7 +103,7 @@ static int healthy(const etm_session *s, psnr_lockstep_status_t *status)
         !status->desync_frame && !status->peer_gone;
 }
 
-int etm_inputs(etm_session *s, const etm_report *local, etm_report seats[2])
+static int poll_inputs(etm_session *s, const etm_report *local, etm_report seats[2])
 {
     if (!s || s->failed || !s->sync || s->delivered || !seats) return ETM_FAILED;
     if (!s->submitted) {
@@ -125,7 +125,7 @@ int etm_inputs(etm_session *s, const etm_report *local, etm_report seats[2])
     return ETM_READY;
 }
 
-int etm_write_gamepad(etm_session *s, uint64_t update, unsigned seat,
+static int write_pad(etm_session *s, uint64_t update, unsigned seat,
                       void *state, size_t capacity)
 {
     if (!s || s->failed || !s->delivered || !update || update != s->completed + 1 ||
@@ -135,12 +135,43 @@ int etm_write_gamepad(etm_session *s, uint64_t update, unsigned seat,
     return ETM_READY;
 }
 
+int etm_inputs(etm_session *s, const etm_report *local, etm_report seats[2])
+{
+    if (!s || s->ordered) return ETM_FAILED;
+    return poll_inputs(s, local, seats);
+}
+
+int etm_write_gamepad(etm_session *s, uint64_t update, unsigned seat,
+                      void *state, size_t capacity)
+{
+    if (!s || s->ordered) return ETM_FAILED;
+    return write_pad(s, update, seat, state, capacity);
+}
+
+int etm_convert(etm_session *s, uint64_t update, unsigned seat,
+                const etm_report *local, void *state, size_t capacity)
+{
+    if (!s || !s->sync || s->failed || !state || capacity < 4 + REPORT_BODY ||
+        !update || update != s->completed + 1 || seat > 1) return ETM_FAILED;
+    if (seat == 0) {
+        if (s->delivered || (s->submitted && !s->ordered) ||
+            (s->submitted ? local != NULL : local == NULL)) return ETM_FAILED;
+        s->ordered = 1;
+        etm_report pair[2];
+        int rc = poll_inputs(s, local, pair);
+        if (rc != ETM_READY) return rc;
+    } else if (!s->ordered || local || s->written != 1 || !s->delivered) {
+        return ETM_FAILED;
+    }
+    return write_pad(s, update, seat, state, capacity);
+}
+
 int etm_finish(etm_session *s, uint64_t state_hash)
 {
     if (!s || s->failed || !s->delivered || s->written != 3) return ETM_FAILED;
     psnr_lockstep_end_frame(s->sync, state_hash);
     ++s->completed;
-    s->delivered = s->submitted = 0;
+    s->ordered = s->delivered = s->submitted = 0;
     psnr_lockstep_status_t status;
     return healthy(s, &status) ? ETM_READY : fail(s);
 }

@@ -58,7 +58,7 @@ def run(server, client, policy, route, scenario):
                 receive(peer, marker, "missing synchronization point")
             for peer in (host, guest):
                 release(peer)
-        if scenario == "stall":
+        if scenario in ("stall", "ordered-stall"):
             receive(guest, b"PAUSED", "guest did not pause")
             receive(host, b"WAITING", "host advanced without input")
             release(guest)
@@ -92,6 +92,7 @@ if __name__ == "__main__":
     cases.append(("only", "relay", "normal"))
     if sys.platform.startswith("linux"):
         cases.append(("fallback", "relay", "normal"))
+    cases.extend([("direct", "direct", "ordered-stall"), ("only", "relay", "ordered")])
     for policy, route, scenario in cases:
         signal.alarm(60)
         try:
