@@ -98,3 +98,18 @@ only from a verified main revision. In a fresh directory run
 Use the printed loopback server setting for both peers. Keep invites private.
 The archives include the adapter build recipe and pinned Open-Net sources
 with their licenses. This developer kit contains no game or save files.
+
+### Ordered controller conversion
+
+Use `etm_convert` when the simulation reads seat zero and then seat one
+exactly once per update. Sample the local pad once, even on the guest.
+Pass the report to seat zero with the one-based update number. On
+`ETM_PENDING`, keep the simulation paused and poll seat zero with a null
+report. Each call accepts a fresh 22-byte destination. Only `ETM_READY`
+writes the 18 controller bytes after the packet number.
+
+After seat zero succeeds, call seat one with a null report. Advance the
+simulation only after both succeed. Call `etm_finish` with the resulting
+state hash before the next update. Stop on failure. Keep the session on
+one thread and use one API per update. Callers that need repeated reads
+or arbitrary seat order can use `etm_inputs` and `etm_write_gamepad`.

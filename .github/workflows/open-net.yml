@@ -46,7 +46,7 @@ jobs:
           python3 - <<'PY'
           import ctypes
           lib = ctypes.CDLL("./build-net/libetm-probe.so")
-          for name in ("start", "connect", "invite", "inputs", "write_gamepad",
+          for name in ("start", "connect", "invite", "inputs", "write_gamepad", "convert",
                        "finish", "route", "comparisons", "error", "close"):
               getattr(lib, "etm_" + name)
           PY

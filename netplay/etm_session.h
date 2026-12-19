@@ -28,6 +28,12 @@ int etm_inputs(etm_session *s, const etm_report *local, etm_report seats[2]);
  * zero-based seats must be written before finishing the simulation update. */
 int etm_write_gamepad(etm_session *s, uint64_t update, unsigned seat,
                       void *state, size_t capacity);
+/* Ordered alternative to etm_inputs + etm_write_gamepad for one update.
+ * Supply a sample on the first seat-zero call only. Retry PENDING with
+ * NULL on the same update and seat. On READY continue to seat one with
+ * NULL, then simulate and call etm_finish. No destination is retained. */
+int etm_convert(etm_session *s, uint64_t update, unsigned seat,
+                const etm_report *local, void *state, size_t capacity);
 int etm_finish(etm_session *s, uint64_t state_hash);
 int etm_route(const etm_session *s);
 uint32_t etm_comparisons(const etm_session *s);
