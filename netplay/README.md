@@ -15,11 +15,20 @@ go -C "$OPEN_NET_DIR" build -o "$PWD/build-net/server" ./server
 python3 tests/open_net_loopback.py build-net/server build-net/etm-input-test
 ```
 
-Both clients must verify 180 steps on each route, first direct and then forced
-relay. The host owns port 1 and the guest owns port 2. Each report starts with
+Both clients must verify 180 steps on direct and forced-relay connections.
+On Linux a separate fallback run drops outgoing peer datagrams in the test
+executable while preserving traffic to the server. Each client must attempt
+direct delivery and finish on relay. This simulates loss on loopback. It
+does not qualify internet play.
+
+The direct tests also require both peers to reject different delay settings,
+stop on a deliberately different hash at step 30, detect a departing guest
+and resume after the guest pauses without losing its place.
+
+The host owns port 1 and the guest owns port 2. Each report starts with
 `00 14`. The remaining 18 bytes travel through lockstep. Three neutral steps
 precede the delayed input stream. The test checks every byte and requires at
-least four matching input-history hashes. Forced relay does not test failover.
+least four matching input-history hashes.
 
 ## Integration requirements
 

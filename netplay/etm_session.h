@@ -6,6 +6,9 @@
 typedef struct etm_session etm_session;
 typedef struct { uint8_t bytes[20]; } etm_report;
 enum { ETM_FAILED = -1, ETM_PENDING = 0, ETM_READY = 1 };
+enum { ETM_NO_ERROR, ETM_INCOMPATIBLE, ETM_DESYNC, ETM_PEER_LEFT, ETM_DISCONNECTED, ETM_OTHER };
+/* Reason for a terminal session failure. */
+int etm_error(const etm_session *s);
 enum { ETM_DIRECT = 1, ETM_RELAY = 2 };
 
 /* One owner thread. Read PSNR_SERVER and PSNR_PAIR_RELAY before starting

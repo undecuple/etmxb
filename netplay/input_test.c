@@ -8,6 +8,25 @@
 #include <time.h>
 #endif
 
+#ifdef ETM_TEST_DROP_DIRECT
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+/* Test process only. Preserve the server path and simulate loss to the peer. */
+static unsigned server_port, dropped;
+ssize_t __real_sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+ssize_t __wrap_sendto(int fd, const void *buf, size_t size, int flags,
+                      const struct sockaddr *addr, socklen_t len)
+{
+    if (server_port && addr && len >= sizeof(struct sockaddr_in) && addr->sa_family == AF_INET &&
+        ntohs(((const struct sockaddr_in *)addr)->sin_port) != server_port) {
+        ++dropped;
+        return (ssize_t)size;
+    }
+    return __real_sendto(fd, buf, size, flags, addr, len);
+}
+#endif
+
 enum { DELAY = 3, STEPS = 180 };
 
 static etm_report sample(int player, int step)
@@ -19,7 +38,15 @@ static etm_report sample(int player, int step)
     return report;
 }
 
-static int exchange(etm_session *s, int guest, int route)
+static int barrier(const char *message)
+{
+    puts(message);
+    fflush(stdout);
+    char line[16];
+    return !fgets(line, sizeof line, stdin) || strcmp(line, "done\n") != 0;
+}
+
+static int exchange(etm_session *s, int guest, int route, const char *scenario)
 {
     int announced = 0, result;
     while ((result = etm_connect(s)) == ETM_PENDING) {
@@ -29,13 +56,30 @@ static int exchange(etm_session *s, int guest, int route)
             announced = 1;
         }
     }
+    if (!strcmp(scenario, "mismatch"))
+        return result == ETM_FAILED && etm_error(s) == ETM_INCOMPATIBLE
+            ? barrier("REJECT mismatch") : 1;
     if (result != ETM_READY || etm_route(s) != route) return 1;
     uint64_t hash = UINT64_C(14695981039346656037);
+    int stalled = 0;
     for (int step = 0; step < STEPS; ++step) {
         etm_report seats[2], local = sample(guest, step);
+        if (step == 12 && !strcmp(scenario, "leave")) {
+            if (barrier("AT LEAVE")) return 1;
+            if (guest) return 0;
+        }
+        if (guest && step == 12 && !strcmp(scenario, "stall") && barrier("PAUSED")) return 1;
         result = etm_inputs(s, &local, seats);
+        if (!guest && step == 12 + DELAY && !strcmp(scenario, "stall")) {
+            if (result != ETM_PENDING || barrier("WAITING")) return 1;
+            stalled = 1;
+        }
         while (result == ETM_PENDING)
             result = etm_inputs(s, NULL, seats);
+        if (result == ETM_FAILED && !guest && !strcmp(scenario, "leave") &&
+            step >= 12 && etm_error(s) == ETM_PEER_LEFT) return barrier("STOP leave");
+        if (result == ETM_FAILED && !strcmp(scenario, "drift") &&
+            step > 30 && etm_error(s) == ETM_DESYNC) return barrier("STOP drift");
         if (result != ETM_READY) return 1;
         for (int player = 0; player < 2; ++player) {
             etm_report expected = sample(player, step - DELAY);
@@ -43,13 +87,21 @@ static int exchange(etm_session *s, int guest, int route)
             for (int i = 0; i < 20; ++i)
                 hash = (hash ^ seats[player].bytes[i]) * UINT64_C(1099511628211);
         }
-        if (etm_finish(s, hash) != ETM_READY || etm_route(s) != route) return 1;
+        uint64_t reported = hash ^ (guest && step == 30 && !strcmp(scenario, "drift"));
+        if (etm_finish(s, reported) != ETM_READY || etm_route(s) != route) return 1;
+        /* Both hashes must be queued before either client can transmit step 31. */
+        if (step == 30 && !strcmp(scenario, "drift") && barrier("HASHED")) return 1;
 #ifdef _WIN32
         Sleep(16);
 #else
         nanosleep(&(struct timespec){0, 16000000}, NULL);
 #endif
     }
+#ifdef ETM_TEST_DROP_DIRECT
+    if (server_port && !dropped) return 1;
+#endif
+    if (strcmp(scenario, "normal") && strcmp(scenario, "stall")) return 1;
+    if (!guest && !strcmp(scenario, "stall") && !stalled) return 1;
     if (etm_comparisons(s) < 4) return 1;
     printf("PASS %s %d\n", route == ETM_DIRECT ? "direct" : "relay", STEPS);
     fflush(stdout);
@@ -60,9 +112,17 @@ static int exchange(etm_session *s, int guest, int route)
 int main(int argc, char **argv)
 {
     const char *server = getenv("PSNR_SERVER"), *policy = getenv("PSNR_PAIR_RELAY");
-    if (argc != 2 || !server || strncmp(server, "127.0.0.1:", 10) ||
+    if (argc != 3 || !server || strncmp(server, "127.0.0.1:", 10) ||
         !server[10] || strspn(server + 10, "0123456789") != strlen(server + 10) ||
-        !policy || (strcmp(policy, "direct") && strcmp(policy, "only"))) return 2;
+        !policy) return 2;
+    if (!strcmp(policy, "fallback")) {
+#ifdef ETM_TEST_DROP_DIRECT
+        server_port = (unsigned)strtoul(server + 10, NULL, 10);
+        if (!server_port || server_port > 65535) return 2;
+#else
+        return 2;
+#endif
+    } else if (strcmp(policy, "direct") && strcmp(policy, "only")) return 2;
     int guest = !strcmp(argv[1], "join");
     if (!guest && strcmp(argv[1], "host")) return 2;
     char code[10];
@@ -72,9 +132,10 @@ int main(int argc, char **argv)
         code[8] = 0;
     }
     static const uint8_t profile[31] = "etm-synthetic-reports-v1";
-    etm_session *s = etm_start(guest ? code : NULL, guest ? "Guest" : "Host", profile, DELAY);
+    int delay = DELAY + (guest && !strcmp(argv[2], "mismatch"));
+    etm_session *s = etm_start(guest ? code : NULL, guest ? "Guest" : "Host", profile, delay);
     if (!s) return 1;
-    int result = exchange(s, guest, !strcmp(policy, "direct") ? ETM_DIRECT : ETM_RELAY);
+    int result = exchange(s, guest, !strcmp(policy, "direct") ? ETM_DIRECT : ETM_RELAY, argv[2]);
     etm_close(s);
     return result;
 }
