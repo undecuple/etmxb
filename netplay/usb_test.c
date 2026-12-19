@@ -4,6 +4,11 @@
 #include "input/xinput_xbox.h"
 #include <string.h>
 
+_Static_assert(offsetof(XBOX_INPUT_STATE, Gamepad) == 4, "unexpected packet prefix");
+_Static_assert(sizeof(XBOX_GAMEPAD) == 18, "unexpected gamepad size");
+_Static_assert(offsetof(XBOX_GAMEPAD, bAnalogButtons) == 2, "unexpected pressure offset");
+_Static_assert(offsetof(XBOX_GAMEPAD, sThumbLX) == 10, "unexpected axis offset");
+
 static etm_report device;
 static int connected, published;
 static etm_report previous;

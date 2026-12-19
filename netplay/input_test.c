@@ -52,6 +52,33 @@ static int barrier(const char *message)
     return !fgets(line, sizeof line, stdin) || strcmp(line, "done\n") != 0;
 }
 
+static int check_conversion(etm_session *s, uint64_t update, const etm_report seats[2])
+{
+    /* One leading guard byte makes the destination deliberately unaligned. */
+    uint8_t buf[24], expected[24];
+    memset(buf, 0x5a, sizeof buf);
+    memcpy(expected, buf, sizeof buf);
+    if (etm_write_gamepad(s, update - 1, 0, buf + 1, 22) != ETM_FAILED ||
+        etm_write_gamepad(s, update + 1, 0, buf + 1, 22) != ETM_FAILED ||
+        etm_write_gamepad(s, update, 2, buf + 1, 22) != ETM_FAILED ||
+        etm_write_gamepad(s, update, 0, NULL, 22) != ETM_FAILED ||
+        etm_write_gamepad(s, update, 0, buf + 1, 21) != ETM_FAILED ||
+        memcmp(buf, expected, sizeof buf)) return 0;
+    uint8_t states[2][24], want[2][24];
+    memset(states, 0x5a, sizeof states);
+    memcpy(want, states, sizeof want);
+    unsigned first = (unsigned)(update & 1);
+    for (int i = 0; i < 3; ++i) {
+        unsigned seat = i < 2 ? first : 1 - first;
+        memset(states[seat], 0x5a, sizeof states[seat]);
+        memcpy(want[seat] + 5, seats[seat].bytes + 2, 18);
+        if (etm_write_gamepad(s, update, seat, states[seat] + 1, 22) != ETM_READY ||
+            memcmp(states, want, sizeof states)) return 0;
+        if (i < 2 && etm_finish(s, 0) != ETM_FAILED) return 0;
+    }
+    return 1;
+}
+
 static int exchange(etm_session *s, int guest, int route, const char *scenario)
 {
     int announced = 0, result;
@@ -78,13 +105,17 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
 #ifdef ETM_TEST_USB
         if (!test_usb_sample(&local)) return 1;
 #endif
+        uint8_t state[22];
+        if (etm_write_gamepad(s, step + 1, 0, state, sizeof state) != ETM_FAILED) return 1;
         result = etm_inputs(s, &local, seats);
         if (!guest && step == 12 + DELAY && !strcmp(scenario, "stall")) {
             if (result != ETM_PENDING || barrier("WAITING")) return 1;
             stalled = 1;
         }
-        while (result == ETM_PENDING)
+        while (result == ETM_PENDING) {
+            if (etm_write_gamepad(s, step + 1, 1, state, sizeof state) != ETM_FAILED) return 1;
             result = etm_inputs(s, NULL, seats);
+        }
         if (result == ETM_FAILED && !guest && !strcmp(scenario, "leave") &&
             step >= 12 && etm_error(s) == ETM_PEER_LEFT) return barrier("STOP leave");
         if (result == ETM_FAILED && !strcmp(scenario, "drift") &&
@@ -99,6 +130,10 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
             for (int i = 0; i < 20; ++i)
                 hash = (hash ^ seats[player].bytes[i]) * UINT64_C(1099511628211);
         }
+        etm_report delivered[2];
+        memcpy(delivered, seats, sizeof delivered);
+        memset(seats, 0, sizeof seats);
+        if (!check_conversion(s, step + 1, delivered)) return 1;
         uint64_t reported = hash ^ (guest && step == 30 && !strcmp(scenario, "drift"));
         if (etm_finish(s, reported) != ETM_READY || etm_route(s) != route) return 1;
         /* Both hashes must be queued before either client can transmit step 31. */

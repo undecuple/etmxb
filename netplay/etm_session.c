@@ -10,6 +10,9 @@ _Static_assert(PSNR_PAIR_KEY_LEN == 32, "unexpected compatibility key size");
 struct etm_session {
     psnr_pair *pair;
     psnr_lockstep *sync;
+    etm_report reports[2];
+    uint64_t completed;
+    unsigned written;
     int delay, submitted, delivered, failed, peer_left;
 };
 
@@ -115,15 +118,28 @@ int etm_inputs(etm_session *s, const etm_report *local, etm_report seats[2])
     if (!healthy(s, &status)) return fail(s);
     if (result == PSNR_LS_WAITING) return ETM_PENDING;
     if (result != PSNR_LS_OK) return fail(s);
+    memcpy(s->reports, next, sizeof next);
     memcpy(seats, next, sizeof next);
+    s->written = 0;
     s->delivered = 1;
+    return ETM_READY;
+}
+
+int etm_write_gamepad(etm_session *s, uint64_t update, unsigned seat,
+                      void *state, size_t capacity)
+{
+    if (!s || s->failed || !s->delivered || !update || update != s->completed + 1 ||
+        seat >= 2 || !state || capacity < 4 + REPORT_BODY) return ETM_FAILED;
+    memcpy((uint8_t *)state + 4, s->reports[seat].bytes + 2, REPORT_BODY);
+    s->written |= 1u << seat;
     return ETM_READY;
 }
 
 int etm_finish(etm_session *s, uint64_t state_hash)
 {
-    if (!s || s->failed || !s->delivered) return ETM_FAILED;
+    if (!s || s->failed || !s->delivered || s->written != 3) return ETM_FAILED;
     psnr_lockstep_end_frame(s->sync, state_hash);
+    ++s->completed;
     s->delivered = s->submitted = 0;
     psnr_lockstep_status_t status;
     return healthy(s, &status) ? ETM_READY : fail(s);
