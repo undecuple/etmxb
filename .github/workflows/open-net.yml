@@ -1,0 +1,35 @@
+name: Open-Net input exchange
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: undecuple/open-net
+          ref: dfadec6d61cd8f1a06c30d2a9a5e96acbd4fb352
+          path: external/open-net
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Build disposable server and standalone client
+        run: |
+          go -C external/open-net build -o "$RUNNER_TEMP/open-net" ./server
+          cmake -S netplay -B build-net -DOPEN_NET_DIR="$PWD/external/open-net"
+          cmake --build build-net --parallel 2
+      - name: Exercise both input paths without game assets
+        run: python3 tests/open_net_loopback.py "$RUNNER_TEMP/open-net" build-net/etm-input-test
