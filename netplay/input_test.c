@@ -27,6 +27,12 @@ ssize_t __wrap_sendto(int fd, const void *buf, size_t size, int flags,
 }
 #endif
 
+#ifdef ETM_TEST_USB
+int test_usb_sample(etm_report *sample);
+int test_usb_pair(const etm_report seats[2]);
+int test_usb_reset(void);
+#endif
+
 enum { DELAY = 3, STEPS = 180 };
 
 static etm_report sample(int player, int step)
@@ -69,6 +75,9 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
             if (guest) return 0;
         }
         if (guest && step == 12 && !strcmp(scenario, "stall") && barrier("PAUSED")) return 1;
+#ifdef ETM_TEST_USB
+        if (!test_usb_sample(&local)) return 1;
+#endif
         result = etm_inputs(s, &local, seats);
         if (!guest && step == 12 + DELAY && !strcmp(scenario, "stall")) {
             if (result != ETM_PENDING || barrier("WAITING")) return 1;
@@ -81,6 +90,9 @@ static int exchange(etm_session *s, int guest, int route, const char *scenario)
         if (result == ETM_FAILED && !strcmp(scenario, "drift") &&
             step > 30 && etm_error(s) == ETM_DESYNC) return barrier("STOP drift");
         if (result != ETM_READY) return 1;
+#ifdef ETM_TEST_USB
+        if (!test_usb_pair(seats)) return 1;
+#endif
         for (int player = 0; player < 2; ++player) {
             etm_report expected = sample(player, step - DELAY);
             if (memcmp(expected.bytes, seats[player].bytes, 20)) return 1;
@@ -137,5 +149,8 @@ int main(int argc, char **argv)
     if (!s) return 1;
     int result = exchange(s, guest, !strcmp(policy, "direct") ? ETM_DIRECT : ETM_RELAY, argv[2]);
     etm_close(s);
+#ifdef ETM_TEST_USB
+    if (!test_usb_reset()) return 1;
+#endif
     return result;
 }

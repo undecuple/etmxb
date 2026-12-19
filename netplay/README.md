@@ -41,3 +41,26 @@ Before enabling play, identify a repeatable simulation boundary, publish both
 reports together for repeated USB reads and compare actual game state across
 two instances. USB polling frequency and rendering cadence can vary. A passing
 input test cannot establish deterministic gameplay.
+
+## Xbox USB path on Linux
+
+CI also checks out xboxrecomp v0.19.0, applies the port's USB patch and
+configures the standalone test with `-DETM_TEST_USB=ON` and
+`-DXBOXRECOMP_DIR=/absolute/path/to/patched/xboxrecomp`. Use a separate
+build directory when testing this configuration.
+
+The test supplies synthetic host hardware to the runtime's report encoder.
+Each client samples its first physical pad before substituting network input.
+Repeated reads of both virtual ports must return the published pair, including
+when the local device is disconnected. Clearing the pair restores local input.
+The lock protects one report read at a time. The simulation owner must still
+prevent a step change between guest reads that belong to the same update.
+
+For a private game build, configure the root project with `-DETM_USB_PROBE=ON`
+and rebuild. Start the game with `RECOMP_SPEED_PROBE=1 RECOMP_USB_PADS=2`.
+The probe preserves local controls. It logs elapsed-clock timestamps, the
+world step counter when available, and per-port report counts since the
+previous limiter call. Use disposable saves. Compare both pads in Versus
+and a rematch. Record intervals with zero or multiple steps and missing or
+repeated reads. The probe does not log input values or start a network session.
+A limiter sample alone cannot identify the instruction that consumes input.

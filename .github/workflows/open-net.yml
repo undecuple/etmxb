@@ -22,6 +22,12 @@ jobs:
           ref: dfadec6d61cd8f1a06c30d2a9a5e96acbd4fb352
           path: external/open-net
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sp00nznet/xboxrecomp
+          ref: e71693bb389e604cefd2f39dc35cc18b1a8ff5c2
+          path: external/xboxrecomp
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.26'
@@ -29,7 +35,9 @@ jobs:
       - name: Build disposable server and standalone client
         run: |
           go -C external/open-net build -o "$RUNNER_TEMP/open-net" ./server
-          cmake -S netplay -B build-net -DOPEN_NET_DIR="$PWD/external/open-net"
+          git -C external/xboxrecomp apply --include=src/usb/usb_gamepad.c "$PWD/patches/xboxrecomp-etm.patch"
+          cmake -S netplay -B build-net -DOPEN_NET_DIR="$PWD/external/open-net" \
+            -DETM_TEST_USB=ON -DXBOXRECOMP_DIR="$PWD/external/xboxrecomp"
           cmake --build build-net --parallel 2
-      - name: Exercise both input paths without game assets
+      - name: Exercise USB input and network paths without game assets
         run: python3 tests/open_net_loopback.py "$RUNNER_TEMP/open-net" build-net/etm-input-test

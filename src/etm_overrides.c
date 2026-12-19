@@ -15,6 +15,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef ETM_USB_PROBE
+#include "usb_bridge.h"
+#endif
 
 /* Win32 without <windows.h>: recomp_funcs.h and windows.h do not mix well.
  * On Linux the same calls come from the toolkit's platform layer
@@ -259,6 +262,15 @@ static void speed_probe(uint64_t now)
     }
     if (!on)
         return;
+#ifdef ETM_USB_PROBE
+    unsigned polls[2];
+    uint32_t world = MEM32(0x3746E0);
+    int valid = world >= 0x10000u && world < 0x03F00000u;
+    etm_usb_counts(polls);
+    fprintf(stderr, "[usb-step] ns %llu valid %d step %u p1 %u p2 %u\n",
+            (unsigned long long)now, valid, valid ? MEM32(world + 0x1658) : 0,
+            polls[0], polls[1]);
+#endif
     frames++;
     if (!t0)
         t0 = now;
