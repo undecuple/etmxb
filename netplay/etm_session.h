@@ -1,6 +1,7 @@
 #ifndef ETM_SESSION_H
 #define ETM_SESSION_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct etm_session etm_session;
@@ -20,9 +21,13 @@ int etm_connect(etm_session *s);
 const char *etm_invite(const etm_session *s);
 
 /* Poll once per simulation step, retrying PENDING without advancing the game.
- * The first sample is latched until delivery. Publish the completed pair to the
- * USB thread as a unit. Call finish after advancing exactly one simulation step. */
+ * The first sample is latched until delivery. The returned reports are copies. */
 int etm_inputs(etm_session *s, const etm_report *local, etm_report seats[2]);
+/* Before guest input conversion, write the delivered body after the four-byte
+ * packet number in an Xbox controller state. The first update is 1. Both
+ * zero-based seats must be written before finishing the simulation update. */
+int etm_write_gamepad(etm_session *s, uint64_t update, unsigned seat,
+                      void *state, size_t capacity);
 int etm_finish(etm_session *s, uint64_t state_hash);
 int etm_route(const etm_session *s);
 uint32_t etm_comparisons(const etm_session *s);

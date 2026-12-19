@@ -30,6 +30,26 @@ The host owns port 1 and the guest owns port 2. Each report starts with
 precede the delayed input stream. The test checks every byte and requires at
 least four matching input-history hashes.
 
+## Guest controller state
+
+After `etm_inputs` returns `ETM_READY`, call `etm_write_gamepad` for seat 0
+and seat 1 before the game applies its dead zones. Give it a writable Xbox
+controller state of at least 22 bytes. It preserves the four-byte packet
+number and writes the 18-byte body. Repeat reads use the same delivered pair.
+Use a session-relative update number starting at 1, including neutral delay
+steps. Keep counting across rounds.
+
+If either write fails, stop before advancing the game. Call `etm_finish` with
+the state hash only after both writes and one simulation update. Finishing
+early or supplying invalid write arguments returns `ETM_FAILED` without
+clearing earlier seat writes. Correct the arguments and retry the missing
+seat before advancing. This changes the previous USB-only contract. Publishing
+a USB pair alone no longer satisfies `etm_finish`.
+
+The loopback test checks both seats,
+stale and future updates, short buffers and repeated reads. It uses synthetic
+state buffers. The game still needs to call the adapter.
+
 ## Integration requirements
 
 Use one session owner. Supply a 31-byte compatibility fingerprint covering
