@@ -27,7 +27,12 @@ def receive(child, pattern, stage):
     return match
 
 
-def run(server, client, policy, route):
+def release(peer):
+    peer.stdin.write(b"done\n")
+    peer.stdin.flush()
+
+
+def run(server, client, policy, route, scenario):
     with ExitStack() as stack:
         service = stack.enter_context(process([server, "dev"], {}))
         for _ in range(20):
@@ -41,25 +46,36 @@ def run(server, client, policy, route):
             raise RuntimeError("missing loopback server address")
 
         env = {"PSNR_SERVER": endpoint[1].decode("ascii"), "PSNR_PAIR_RELAY": policy}
-        host = stack.enter_context(process([client, "host"], env))
+        host = stack.enter_context(process([client, "host", scenario], env))
         code = receive(host, rb"INVITE ([0-9A-HJKMNP-TV-Z]{8})", "missing invite")[1]
-        guest = stack.enter_context(process([client, "join"], env))
+        guest = stack.enter_context(process([client, "join", scenario], env))
         guest.stdin.write(code + b"\n")
         guest.stdin.flush()
 
-        # Neither process may leave until its peer has checked the last input.
-        expected = f"PASS {route} 180".encode("ascii")
-        for peer in (host, guest):
-            receive(peer, expected, "wrong route or incomplete exchange")
-        for peer in (host, guest):
-            peer.stdin.write(b"done\n")
-            peer.stdin.flush()
+        if scenario in ("drift", "leave"):
+            marker = b"HASHED" if scenario == "drift" else b"AT LEAVE"
+            for peer in (host, guest):
+                receive(peer, marker, "missing synchronization point")
+            for peer in (host, guest):
+                release(peer)
+        if scenario == "stall":
+            receive(guest, b"PAUSED", "guest did not pause")
+            receive(host, b"WAITING", "host advanced without input")
+            release(guest)
+            release(host)
+        expected = {"mismatch": b"REJECT mismatch", "drift": b"STOP drift",
+                    "leave": b"STOP leave"}.get(scenario, f"PASS {route} 180".encode("ascii"))
+        peers = (host,) if scenario == "leave" else (host, guest)
+        for peer in peers:
+            receive(peer, expected, "unexpected session result")
+        for peer in peers:
+            release(peer)
         for peer in (host, guest):
             if peer.wait() != 0:
                 raise RuntimeError("client failed during shutdown")
         if service.poll() is not None:
             raise RuntimeError("dev server stopped unexpectedly")
-    print(f"PASS {route}: both processes verified 180 steps")
+    print(f"PASS {policy} {scenario} via {route}")
 
 
 def timeout(signum, frame):
@@ -71,11 +87,16 @@ if __name__ == "__main__":
         sys.exit("usage: open_net_loopback.py SERVER INPUT_TEST")
     server, client = (Path(arg).resolve() for arg in sys.argv[1:])
     signal.signal(signal.SIGALRM, timeout)
-    for policy, route in (("direct", "direct"), ("only", "relay")):
+    cases = [("direct", "direct", case) for case in
+             ("mismatch", "leave", "drift", "stall", "normal")]
+    cases.append(("only", "relay", "normal"))
+    if sys.platform.startswith("linux"):
+        cases.append(("fallback", "relay", "normal"))
+    for policy, route, scenario in cases:
         signal.alarm(60)
         try:
-            run(server, client, policy, route)
+            run(server, client, policy, route, scenario)
         except (OSError, RuntimeError) as error:
-            sys.exit(f"{route} loopback failed: {error}")
+            sys.exit(f"{policy} {scenario} loopback failed: {error}")
         finally:
             signal.alarm(0)

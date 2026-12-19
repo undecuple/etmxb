@@ -10,7 +10,7 @@ _Static_assert(PSNR_PAIR_KEY_LEN == 32, "unexpected compatibility key size");
 struct etm_session {
     psnr_pair *pair;
     psnr_lockstep *sync;
-    int delay, submitted, delivered, failed;
+    int delay, submitted, delivered, failed, peer_left;
 };
 
 static int fail(etm_session *s)
@@ -46,6 +46,28 @@ etm_session *etm_start(const char *invite, const char *name,
     return s;
 }
 
+static void session_event(void *user, const psnr_lockstep_event *event)
+{
+    etm_session *s = user;
+    if (event->type == PSNR_LS_EVENT_PEER_LEFT &&
+        (event->pair_error == PSNR_PAIR_E_NONE || event->pair_error == PSNR_PAIR_E_PEER_LEFT))
+        s->peer_left = 1;
+}
+
+int etm_error(const etm_session *s)
+{
+    if (!s) return ETM_OTHER;
+    if (!s->failed) return ETM_NO_ERROR;
+    if (psnr_pair_error(s->pair) == PSNR_PAIR_E_INCOMPATIBLE) return ETM_INCOMPATIBLE;
+    psnr_lockstep_status_t status;
+    if (s->sync && psnr_lockstep_status(s->sync, &status) == PSNR_LS_OK) {
+        if (status.desync_frame) return ETM_DESYNC;
+        if (s->peer_left) return ETM_PEER_LEFT;
+        if (status.peer_gone) return ETM_DISCONNECTED;
+    }
+    return ETM_OTHER;
+}
+
 int etm_connect(etm_session *s)
 {
     if (!s || s->failed) return ETM_FAILED;
@@ -58,7 +80,10 @@ int etm_connect(etm_session *s)
     cfg.input_size = REPORT_BODY;
     cfg.delay = s->delay;
     cfg.hash_every = 30;
-    s->sync = psnr_lockstep_start(s->pair, &cfg, NULL);
+    psnr_lockstep_callbacks callbacks = {0};
+    callbacks.user = s;
+    callbacks.on_event = session_event;
+    s->sync = psnr_lockstep_start(s->pair, &cfg, &callbacks);
     return s->sync ? ETM_READY : fail(s);
 }
 
